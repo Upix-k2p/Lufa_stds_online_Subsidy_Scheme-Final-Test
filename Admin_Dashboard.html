@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lufa Admin Dashboard</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.3.0/dist/chart.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <style>
+    /* Background image with a soft white overlay so content remains readable */
+    body {
+      background: url('MT.Micheal.jpg') no-repeat center center fixed;
+      background-size: cover;
+      min-height: 100vh;
+      position: relative;
+      color: #0b2b18;
+      -webkit-font-smoothing:antialiased;
+      -moz-osx-font-smoothing:grayscale;
+    }
+
+    /* light overlay to fade the photo and improve contrast for text */
+    body::before {
+      content: "";
+      position: fixed;
+      top: 0; right: 0; bottom: 0; left: 0;
+      background: rgba(255,255,255,0.68);
+      z-index: 0;
+      pointer-events: none;
+    }
+
+    /* ensure main container floats above overlay */
+    .container { position: relative; z-index: 1; }
+
+    /* cards are slightly translucent to match admin look */
+    .card {
+      background: rgba(255,255,255,0.96);
+      box-shadow: 0 6px 24px rgba(12,20,31,0.08);
+      border: none;
+    }
+
+    .pointer { cursor:pointer; }
+    .small-muted { font-size:.85rem; color:#6c757d; }
+    .table-wrap { max-height: 420px; overflow:auto; }
+  </style>
+</head>
+<body>
+  <div class="container my-4">
+    <div class="row mb-3">
+      <div class="col-12 d-flex justify-content-between align-items-center">
+        <h3 class="m-0">Lufa District — Admin Dashboard</h3>
+        <div class="d-flex align-items-center gap-2">
+          <a href="index.html" class="btn btn-outline-primary btn-sm fw-bold">Home</a>
+          <span id="adminEmail" class="me-3 small-muted"></span>
+          <button id="logoutBtn" class="btn btn-sm btn-outline-secondary">Logout</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Login Card -->
+    <div id="loginCard" class="card p-4 mb-4">
+      <h5>Admin Sign In</h5>
+      <form id="loginForm" class="row gy-2 gx-2 align-items-center">
+        <div class="col-auto">
+          <input required id="loginEmail" type="email" class="form-control" placeholder="admin@domain.tld" />
+        </div>
+        <div class="col-auto">
+          <input required id="loginPassword" type="password" class="form-control" placeholder="password" />
+        </div>
+        <div class="col-auto">
+          <button class="btn btn-primary" type="submit">Sign In</button>
+        </div>
+        <div class="col-12 small-muted mt-2">Use Supabase Auth admin credentials.</div>
+      </form>
+    </div>
+
+    <!-- Controls + Charts -->
+    <div id="dashboardArea" style="display:none;">
+      <div class="row mb-3">
+        <div class="col-md-8">
+          <div class="card p-3">
+            <div class="d-flex gap-2 align-items-center mb-2">
+              <label class="m-0">Filter by LLG:</label>
+              <select id="llgFilter" class="form-select w-auto">
+                <option value="All">All LLGs</option>
+                <option value="Yagaria">Yagaria</option>
+                <option value="Mt Micheal">Mt Micheal</option>
+                <option value="Unavi">Unavi</option>
+              </select>
+
+              <label class="m-0 ms-3">Filter by Status:</label>
+              <select id="statusFilter" class="form-select w-auto">
+                <option value="All">All</option>
+                <option value="pending">Pending</option>
+                <option value="approved">Approved</option>
+                <option value="rejected">Rejected</option>
+              </select>
+
+              <button id="refreshBtn" class="btn btn-outline-secondary btn-sm ms-3">Refresh</button>
+
+              <div class="ms-auto">
+                <button id="downloadPdfBtn" class="btn btn-success btn-sm">Download PDF Report</button>
+                <button id="exportCsvBtn" class="btn btn-outline-primary btn-sm">Export CSV</button>
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="col-md-6">
+                <canvas id="statusChart" height="160"></canvas>
+              </div>
+              <div class="col-md-6">
+                <canvas id="llgChart" height="160"></canvas>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="col-md-4">
+          <div class="card p-3">
+            <h6>Summary</h6>
+            <ul class="list-unstyled small-muted" id="summaryList">
+              <li>Loading...</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <!-- Table -->
+      <div class="card p-3 mb-4">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <h5 class="m-0">Applications</h5>
+          <div class="small-muted">Realtime updates enabled</div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="table table-hover table-sm" id="applicationsTable">
+            <thead class="table-light">
+              <tr>
+                <th>Submitted</th>
+                <th>Name</th>
+                <th>LLG</th>
+                <th>Institution / Program</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Detail / Review Modal -->
+      <div class="modal fade" id="reviewModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg">
+          <div class="modal-content">
+            <div class="modal-header">
+              <h5 class="modal-title">Review Application</h5>
+              <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+              <div id="appDetails"></div>
+              <hr />
+              <div class="mb-3">
+                <label class="form-label">Review Notes</label>
+                <textarea id="reviewNotes" class="form-control" rows="3"></textarea>
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button id="approveBtn" class="btn btn-success">Approve</button>
+              <button id="rejectBtn" class="btn btn-danger">Reject</button>
+              <button class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+  <script>
+    // ---------- CONFIG: set your project details here ----------
+  const SUPABASE_URL = "https://yyqehczwimxcccmgpmwk.supabase.co"
+  const SUPABASE_ANON_KEY ="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inl5cWVoY3p3aW14Y2NjbWdwbXdrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjMyNDg5MzMsImV4cCI6MjA3ODgyNDkzM30.R2xdkZqedeuHTejKhw4NGD-g6L24lO538Ni6QwfYfZc";
+  // Avoid shadowing the global `supabase` object (which is provided by the
+  // CDN script). Use a different name for the client instance to prevent
+  // a temporal-dead-zone ReferenceError when creating the client.
+  const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  console.log('supabaseClient initialized (admin)');
+    // -----------------------------------------------------------
+
+    // UI refs
+    const loginCard = document.getElementById('loginCard');
+    const loginForm = document.getElementById('loginForm');
+    const adminEmail = document.getElementById('adminEmail');
+    const logoutBtn = document.getElementById('logoutBtn');
+    const dashboardArea = document.getElementById('dashboardArea');
+    const llgFilter = document.getElementById('llgFilter');
+    const statusFilter = document.getElementById('statusFilter');
+    const refreshBtn = document.getElementById('refreshBtn');
+    const applicationsTableBody = document.querySelector('#applicationsTable tbody');
+    const summaryList = document.getElementById('summaryList');
+    const downloadPdfBtn = document.getElementById('downloadPdfBtn');
+    const exportCsvBtn = document.getElementById('exportCsvBtn');
+
+    let statusChart, llgChart;
+    let currentUser = null;
+    let allApplications = [];
+
+    // --- Auth handlers ---
+    loginForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('loginEmail').value;
+      const password = document.getElementById('loginPassword').value;
+  const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
+      if (error) return alert('Login error: ' + error.message);
+      currentUser = data.user;
+      onSignedIn();
+    });
+
+    logoutBtn.addEventListener('click', async () => {
+  await supabaseClient.auth.signOut();
+      currentUser = null;
+      adminEmail.textContent = '';
+      dashboardArea.style.display = 'none';
+      loginCard.style.display = 'block';
+    });
+
+    // Check session on load
+    (async function init() {
+  const { data } = await supabaseClient.auth.getSession();
+      if (data.session) {
+        currentUser = data.session.user;
+        onSignedIn();
+      }
+      setupRealtime();
+    })();
+
+    function onSignedIn() {
+      adminEmail.textContent = currentUser.email;
+      loginCard.style.display = 'none';
+      dashboardArea.style.display = 'block';
+      loadApplications();
+      initCharts();
+    }
+
+    // --- Data fetch & render ---
+    async function loadApplications() {
+      const llg = llgFilter.value;
+      const status = statusFilter.value;
+  let query = supabaseClient.from('applications').select('*').order('created_at', { ascending:false });
+      if (llg && llg !== 'All') query = query.eq('llg', llg);
+      if (status && status !== 'All') query = query.eq('status', status);
+      const { data, error } = await query;
+      if (error) return console.error(error);
+      allApplications = data || [];
+      renderTable(allApplications);
+      updateSummaries(allApplications);
+      updateCharts(allApplications);
+    }
+
+    refreshBtn.addEventListener('click', loadApplications);
+    llgFilter.addEventListener('change', loadApplications);
+    statusFilter.addEventListener('change', loadApplications);
+
+    function renderTable(rows) {
+      applicationsTableBody.innerHTML = '';
+      if (!rows.length) {
+        applicationsTableBody.innerHTML = '<tr><td colspan="6" class="text-center small-muted">No applications found</td></tr>';
+        return;
+      }
+      rows.forEach(r => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${new Date(r.created_at).toLocaleString()}</td>
+          <td>${escapeHtml(r.first_name || '')} ${escapeHtml(r.surname || '')}</td>
+          <td>${escapeHtml(r.llg || '')}</td>
+          <td>${escapeHtml(r.accepted_institution || r.school_name || '')} / ${escapeHtml(r.program || '')}</td>
+          <td><span class="badge bg-${badgeClass(r.status)}">${r.status || 'pending'}</span></td>
+            <td>
+            <button class="btn btn-sm btn-outline-primary me-1" onclick='openReview("${r.id}")'>View</button>
+            <a class="btn btn-sm btn-outline-secondary" href="${r.id_photo_url || '#'}" target="_blank" rel="noopener noreferrer">Photo</a>
+          </td>
+        `;
+        applicationsTableBody.appendChild(tr);
+      });
+    }
+
+    // --- Review modal ---
+    let currentReviewId = null;
+    async function openReview(id) {
+      const app = allApplications.find(a => a.id === id);
+      if (!app) return alert('Application not found');
+      currentReviewId = id;
+      const modal = new bootstrap.Modal(document.getElementById('reviewModal'));
+      const details = document.getElementById('appDetails');
+      details.innerHTML = `
+        <div class="row">
+          <div class="col-md-6"><strong>Name:</strong> ${escapeHtml(app.first_name||'')} ${escapeHtml(app.surname||'')}</div>
+          <div class="col-md-6"><strong>Submitted:</strong> ${new Date(app.created_at).toLocaleString()}</div>
+        </div>
+        <div class="row mt-2">
+          <div class="col-md-4"><strong>LLG:</strong> ${escapeHtml(app.llg||'')}</div>
+          <div class="col-md-4"><strong>Mobile:</strong> ${escapeHtml(app.mobile||'')}</div>
+          <div class="col-md-4"><strong>Email:</strong> ${escapeHtml(app.email||'')}</div>
+        </div>
+        <hr />
+        <div><strong>School:</strong> ${escapeHtml(app.school_name||'')}</div>
+        <div><strong>Accepted Institution:</strong> ${escapeHtml(app.accepted_institution||'')}</div>
+        <div><strong>Program:</strong> ${escapeHtml(app.program||'')}</div>
+        <div class="mt-2"><strong>Certificates:</strong> <a href="${app.acceptance_letter_url||'#'}" target="_blank">Transcript/Letter</a></div>
+      `;
+      document.getElementById('reviewNotes').value = app.review_notes || '';
+      modal.show();
+    }
+
+    document.getElementById('approveBtn').addEventListener('click', () => reviewAction('approved'));
+    document.getElementById('rejectBtn').addEventListener('click', () => reviewAction('rejected'));
+
+    async function reviewAction(newStatus) {
+      if (!currentReviewId) return;
+      const notes = document.getElementById('reviewNotes').value;
+  const { error } = await supabaseClient.from('applications').update({
+        status: newStatus,
+        review_notes: notes,
+        reviewed_by: currentUser.id
+      }).eq('id', currentReviewId);
+      if (error) return alert('Update failed: ' + error.message);
+      // refresh
+      await loadApplications();
+      bootstrap.Modal.getInstance(document.getElementById('reviewModal')).hide();
+    }
+
+    // --- Charts ---
+    function initCharts() {
+      const sctx = document.getElementById('statusChart');
+      const lctx = document.getElementById('llgChart');
+      statusChart = new Chart(sctx, {
+        type: 'pie',
+        data: { labels: ['pending','approved','rejected'], datasets: [{ data: [0,0,0] }] },
+        options: { plugins: { legend: { position: 'bottom' } } }
+      });
+      llgChart = new Chart(lctx, {
+        type: 'bar',
+        data: { labels: ['Yagaria','Mt Micheal','Unavi'], datasets: [{ label: 'Applications', data: [0,0,0] }] },
+        options: { indexAxis: 'y', plugins:{legend:{display:false}} }
+      });
+    }
+
+    function updateCharts(rows) {
+      const statusCounts = { pending:0, approved:0, rejected:0 };
+      const llgCounts = { Yagaria:0, 'Mt Micheal':0, Unavi:0 };
+      rows.forEach(r => {
+        const s = (r.status||'pending');
+        if (statusCounts[s] !== undefined) statusCounts[s]++;
+        const l = r.llg; if (llgCounts[l] !== undefined) llgCounts[l]++;
+      });
+      statusChart.data.datasets[0].data = [statusCounts.pending, statusCounts.approved, statusCounts.rejected];
+      statusChart.update();
+
+      llgChart.data.datasets[0].data = [llgCounts['Yagaria'], llgCounts['Mt Micheal'], llgCounts['Unavi']];
+      llgChart.update();
+    }
+
+    function updateSummaries(rows) {
+      const total = rows.length;
+      const byStatus = rows.reduce((acc,r)=>{ acc[r.status=(r.status||'pending')] = (acc[r.status]||0)+1; return acc; }, {});
+      summaryList.innerHTML = `
+        <li>Total shown: <strong>${total}</strong></li>
+        <li>Pending: <strong>${byStatus.pending||0}</strong></li>
+        <li>Approved: <strong>${byStatus.approved||0}</strong></li>
+        <li>Rejected: <strong>${byStatus.rejected||0}</strong></li>
+      `;
+    }
+
+    // --- Realtime updates ---
+    function setupRealtime(){
+      try {
+  const channel = supabaseClient.channel('public:applications')
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'applications' }, payload => {
+            // Simple action: just reload current filtered dataset
+            loadApplications();
+          })
+          .subscribe();
+      } catch (e) { console.warn('Realtime init failed', e); }
+    }
+
+    // --- Export / PDF ---
+    downloadPdfBtn.addEventListener('click', async () => {
+      await loadApplications();
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+      doc.setFontSize(14); doc.text('Lufa District Applications Report', 40, 40);
+      doc.setFontSize(10);
+      const headers = [['Submitted','Name','LLG','Institution','Program','Status']];
+      const data = allApplications.map(r => [new Date(r.created_at).toLocaleDateString(), `${r.first_name||''} ${r.surname||''}`, r.llg||'', r.accepted_institution||r.school_name||'', r.program||'', r.status||'pending']);
+      doc.autoTable({ head: headers, body: data, startY: 70, styles: { fontSize: 9 } });
+      doc.save('lufa-applications.pdf');
+    });
+
+    // CSV export
+    exportCsvBtn.addEventListener('click', async () => {
+      await loadApplications();
+      const rows = allApplications;
+      if (!rows.length) return alert('No data to export');
+      const keys = ['created_at','first_name','surname','llg','email','mobile','accepted_institution','program','status'];
+      const csv = [keys.join(',')].concat(rows.map(r => keys.map(k => '"'+(r[k] ? String(r[k]).replace(/"/g,'""') : '')+'"').join(','))).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'lufa-applications.csv'; a.click(); URL.revokeObjectURL(url);
+    });
+
+    // --- Utilities ---
+    function badgeClass(status) {
+      if (!status) return 'secondary';
+      if (status === 'approved') return 'success';
+      if (status === 'rejected') return 'danger';
+      return 'warning';
+    }
+
+    function escapeHtml(s){ if(!s) return ''; return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"}[c]; }); }
+
+    // Load when clicking table view
+    window.openReview = openReview;
+
+    // Add autoTable plugin for jsPDF (load only when required)
+    (function loadAutoTable(){
+      const s = document.createElement('script');
+      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js';
+      document.head.appendChild(s);
+    })();
+
+  </script>
+</body>
+</html>
